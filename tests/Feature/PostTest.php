@@ -84,9 +84,17 @@ class PostTest extends TestCase
         $connection = $this->makeConnection($user, 'discord');
         $when = now()->addHours(2)->toIso8601String();
         $embed = [
-            'title' => 'Weekly market update',
+            'title' => 'Message Delivery Status',
+            'description' => 'Discord channel not found or doesn\'t have access.',
+            'configuration' => 'Spam Mchem - 3',
+            'status' => 'Channel Not Found',
+            'total_sent' => '123',
+            'delay' => 'Base: 7700s',
+            'additional_info' => 'No permission to send messages to this channel',
+            'performance' => 'Time: ✅ 878ms',
             'color' => '#10B981',
             'image_url' => 'https://example.com/market.jpg',
+            'thumbnail_url' => 'https://example.com/logo.png',
             'footer' => 'Posted with PostPilot',
         ];
 
@@ -104,15 +112,26 @@ class PostTest extends TestCase
         $this->actingAs($user)->get("/posts/{$post->id}/edit")
             ->assertOk()
             ->assertSee('Discord embed appearance')
-            ->assertSee('Weekly market update')
+            ->assertSee('Message Delivery Status')
+            ->assertSee('Target 2')
             ->assertSee('https://example.com/market.jpg')
+            ->assertSee('https://example.com/logo.png')
             ->assertSee('Posted with PostPilot')
-            ->assertSee('discord-embed-preview');
+            ->assertSee('discord-embed-preview')
+            ->assertDontSee('name="discord_embed[status]"');
 
         $updated = [
             'title' => 'Updated title',
+            'description' => null,
+            'configuration' => null,
+            'status' => null,
+            'total_sent' => null,
+            'delay' => null,
+            'additional_info' => null,
+            'performance' => null,
             'color' => '#F43F5E',
             'image_url' => '',
+            'thumbnail_url' => '',
             'footer' => 'New footer',
         ];
 
@@ -126,8 +145,16 @@ class PostTest extends TestCase
 
         $this->assertSame([
             'title' => 'Updated title',
+            'description' => null,
+            'configuration' => null,
+            'status' => null,
+            'total_sent' => null,
+            'delay' => null,
+            'additional_info' => null,
+            'performance' => null,
             'color' => '#F43F5E',
             'image_url' => null,
+            'thumbnail_url' => null,
             'footer' => 'New footer',
         ], $post->fresh()->discord_embed);
     }
@@ -143,11 +170,12 @@ class PostTest extends TestCase
             'discord_embed' => [
                 'color' => 'red',
                 'image_url' => 'http://example.com/image.jpg',
+                'thumbnail_url' => 'http://example.com/logo.png',
             ],
         ];
 
         $this->actingAs($user)->post('/posts', $payload)
-            ->assertSessionHasErrors(['discord_embed.color', 'discord_embed.image_url']);
+            ->assertSessionHasErrors(['discord_embed.color', 'discord_embed.image_url', 'discord_embed.thumbnail_url']);
 
         $this->assertDatabaseCount('posts', 0);
     }
@@ -474,6 +502,8 @@ class PostTest extends TestCase
         $this->actingAs($user)->get('/posts/create')
             ->assertOk()
             ->assertSee('New scheduled post')
+            ->assertSee('https://media.discordapp.net/attachments/1249724973258506333/1299891787560652861/standard.gif', false)
+            ->assertSee('https://media.discordapp.net/attachments/1287071520300208138/1312626375215153192/Logotoko.jpg', false)
             ->assertSee('Announcements');
 
         $this->actingAs($user)->get("/posts/{$post->id}")

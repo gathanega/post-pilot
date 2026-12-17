@@ -36,7 +36,15 @@
         $intervalUnit = old('interval_unit', $defaultUnit);
         $randomOffset = old('random_offset_seconds', $post->exists ? $post->random_offset_seconds : 0);
         $maxRuns = old('max_runs', $post->exists ? $post->max_runs : '');
-        $discordEmbed = \App\Services\DiscordEmbedConfig::normalize(old('discord_embed', $post->discord_embed ?? []));
+        $defaultDiscordEmbed = $post->exists ? ($post->discord_embed ?? []) : [
+            'image_url' => 'https://media.discordapp.net/attachments/1249724973258506333/1299891787560652861/standard.gif?ex=6b252650&is=6b23d4d0&hm=63208e30ba937694cd55b9e6b41c966de7971d5b0e6863a7cc8955c48aa4a46a',
+            'thumbnail_url' => 'https://media.discordapp.net/attachments/1287071520300208138/1312626375215153192/Logotoko.jpg?ex=6b2555d3&is=6b240453&hm=9534c732366f413552ee51139b9e40faccc27269588e0dd31ab62e2c23883e1f&format=webp&width=640&height=640',
+        ];
+        $discordEmbed = \App\Services\DiscordEmbedConfig::normalize(old('discord_embed', $defaultDiscordEmbed));
+        $hasStructuredEmbed = true;
+        $previouslySent = $post->exists
+            ? $post->deliveries()->where('status', \App\Models\Delivery::STATUS_DELIVERED)->count()
+            : 0;
 
         // When there is no old input (fresh page or initial edit), seed the
         // datetime-local field from a UTC instant and let JS localise it.
@@ -95,7 +103,7 @@
                         <h2>Discord embed appearance</h2>
                         <span class="meta">Live preview</span>
                     </div>
-                    <p class="field-help" style="margin-bottom: 1rem;">Discord connections receive this content as a rich embed. X connections still receive the plain post text. Keep the title, image, and footer empty for a clean card.</p>
+                    <p class="field-help" style="margin-bottom: 1rem;">Status, delivery count, and delay are filled from PostPilot's schedule and delivery history when the webhook is sent. X connections still receive plain text.</p>
 
                     <div class="field">
                         <label class="label" for="discord-embed-title">Embed title <span class="hint">optional</span></label>
@@ -104,6 +112,12 @@
                                maxlength="256" value="{{ old('discord_embed.title', $discordEmbed['title']) }}"
                                placeholder="e.g. Weekly market update">
                         @error('discord_embed.title')<p class="field-err">{{ $message }}</p>@enderror
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="discord-embed-description">Summary <span class="hint">optional</span></label>
+                        <textarea class="textarea" id="discord-embed-description" name="discord_embed[description]" maxlength="4096" placeholder="Short text below the title">{{ old('discord_embed.description', $discordEmbed['description']) }}</textarea>
+                        @error('discord_embed.description')<p class="field-err">{{ $message }}</p>@enderror
                     </div>
 
                     <div class="field">
@@ -133,6 +147,12 @@
                         <p class="field-help">Use a public HTTPS image URL that Discord can fetch. The image is displayed by Discord; it is not uploaded by PostPilot.</p>
                     </div>
 
+                    <div class="field">
+                        <label class="label" for="discord-embed-thumbnail">Thumbnail URL <span class="hint">optional, HTTPS</span></label>
+                        <input class="input {{ $errors->has('discord_embed.thumbnail_url') ? 'is-invalid' : '' }}" id="discord-embed-thumbnail" name="discord_embed[thumbnail_url]" type="url" maxlength="2048" value="{{ old('discord_embed.thumbnail_url', $discordEmbed['thumbnail_url']) }}" placeholder="https://example.com/logo.png" autocomplete="url">
+                        @error('discord_embed.thumbnail_url')<p class="field-err">{{ $message }}</p>@enderror
+                    </div>
+
                     <div class="field" style="margin-bottom: 0;">
                         <label class="label" for="discord-embed-footer">Footer <span class="hint">optional</span></label>
                         <input class="input {{ $errors->has('discord_embed.footer') ? 'is-invalid' : '' }}"
@@ -146,8 +166,23 @@
                         <span class="cat-label">Discord preview</span>
                         <div class="discord-preview" id="discord-embed-preview" style="--embed-accent: {{ $discordEmbed['color'] }};">
                             <div class="discord-preview-title" id="discord-preview-title" @if (!$discordEmbed['title']) hidden @endif>{{ $discordEmbed['title'] }}</div>
-                            <div class="discord-preview-description" id="discord-preview-description">{{ old('content', $post->content) ?: 'Your post content will appear here.' }}</div>
+                            <div class="discord-preview-description" id="discord-preview-description" @if (! $discordEmbed['description']) hidden @endif>{{ old('discord_embed.description', $discordEmbed['description']) }}</div>
+                            <div class="discord-preview-fields" id="discord-preview-fields">
+                                @foreach (['configuration' => 'Configuration', 'status' => 'Status', 'total_sent' => 'Total Sent', 'delay' => 'Delay', 'content' => 'Message Preview'] as $key => $label)
+                                    @php($value = match ($key) {
+                                        'content' => old('content', $post->content),
+                                        'configuration' => $connections->whereIn('id', $selectedIds)->where('platform', 'discord')->pluck('name')->join(', ') ?: 'Select a Discord destination',
+                                        'status' => 'Attempt 1 of 3',
+                                        'total_sent' => (string) $previouslySent,
+                                        'delay' => $mode === 'recurring'
+                                            ? 'Base: '.((int) $intervalValue * match ($intervalUnit) { 'days' => 86400, 'hours' => 3600, default => 60 }).'s + random 0–'.(int) $randomOffset.'s'
+                                            : 'One-time post · no repeat delay',
+                                    })
+                                    <div class="discord-preview-field {{ in_array($key, ['configuration', 'status', 'total_sent'], true) ? 'is-inline' : '' }}" data-preview-field="{{ $key }}" @if ((! $value && $key !== 'total_sent') || ($key === 'content' && ! $hasStructuredEmbed)) hidden @endif><strong>{{ $label }}</strong><span>{{ $value }}</span></div>
+                                @endforeach
+                            </div>
                             <img class="discord-preview-image" id="discord-preview-image" alt="Embed image preview" @if (!$discordEmbed['image_url']) hidden @else src="{{ $discordEmbed['image_url'] }}" @endif>
+                            <img class="discord-preview-thumbnail" id="discord-preview-thumbnail" alt="Embed thumbnail preview" @if (!$discordEmbed['thumbnail_url']) hidden @else src="{{ $discordEmbed['thumbnail_url'] }}" @endif>
                             <div class="discord-preview-footer" id="discord-preview-footer" @if (!$discordEmbed['footer']) hidden @endif>{{ $discordEmbed['footer'] }}</div>
                         </div>
                     </div>
@@ -390,8 +425,10 @@
         // The live card mirrors the title, description, color, image and
         // footer sent by DiscordEmbedConfig to the Discord webhook.
         var embedTitle = document.getElementById('discord-embed-title');
+        var embedSummary = document.getElementById('discord-embed-description');
         var embedColor = document.getElementById('discord-embed-color');
         var embedImage = document.getElementById('discord-embed-image');
+        var embedThumbnail = document.getElementById('discord-embed-thumbnail');
         var embedFooter = document.getElementById('discord-embed-footer');
         var embedPreset = document.getElementById('discord-embed-preset');
         var preview = document.getElementById('discord-embed-preview');
@@ -405,10 +442,14 @@
             var title = embedTitle.value.trim();
             var footer = embedFooter.value.trim();
             var image = embedImage.value.trim();
+            // Delivery facts are generated at send time, so an embed with a
+            // title, image, or footer is structured even without a summary.
+            var hasStructured = true;
             preview.style.setProperty('--embed-accent', /^#[0-9a-f]{6}$/i.test(embedColor.value) ? embedColor.value : '#5865F2');
             previewTitle.textContent = title;
             previewTitle.hidden = !title;
-            previewDescription.textContent = content.value.trim() || 'Your post content will appear here.';
+            previewDescription.textContent = embedSummary.value.trim();
+            previewDescription.hidden = !embedSummary.value.trim();
             previewFooter.textContent = footer;
             previewFooter.hidden = !footer;
             try {
@@ -421,13 +462,61 @@
                 previewImage.hidden = true;
                 previewImage.removeAttribute('src');
             }
+            try {
+                var thumbnailUrl = new URL(embedThumbnail.value.trim());
+                var safeThumbnail = thumbnailUrl.protocol === 'https:';
+                previewThumbnail.hidden = !safeThumbnail;
+                if (safeThumbnail && previewThumbnail.src !== thumbnailUrl.href) previewThumbnail.src = thumbnailUrl.href;
+                if (!safeThumbnail) previewThumbnail.removeAttribute('src');
+            } catch (e) {
+                previewThumbnail.hidden = true;
+                previewThumbnail.removeAttribute('src');
+            }
+            var selectedDiscordNames = boxes.filter(function (box) {
+                return box.checked && box.dataset.platform === 'discord';
+            }).map(function (box) { return box.dataset.name; });
+            var mode = currentMode();
+            var delayText = 'One-time post · no repeat delay';
+            if (mode === 'recurring') {
+                var intervalValue = parseInt(document.getElementById('interval_value').value || '1', 10);
+                var intervalUnit = document.getElementById('interval_unit').value;
+                var multiplier = intervalUnit === 'days' ? 86400 : (intervalUnit === 'hours' ? 3600 : 60);
+                var baseSeconds = intervalValue * multiplier;
+                var randomSeconds = parseInt(document.getElementById('random_offset_seconds').value || '0', 10);
+                delayText = 'Base: ' + baseSeconds + 's\n+ Random: 0–' + randomSeconds + 's\n= Total: ' + baseSeconds + '–' + (baseSeconds + randomSeconds) + 's';
+            }
+            document.querySelectorAll('[data-preview-field]').forEach(function (field) {
+                var key = field.dataset.previewField;
+                var input = key === 'content' ? content : document.getElementById('discord-embed-' + key);
+                var value = key === 'content' ? content.value.trim()
+                    : key === 'configuration' ? (selectedDiscordNames.join(', ') || 'Select a Discord destination')
+                        : key === 'status' ? 'Attempt 1 of 3'
+                            : key === 'total_sent' ? '{{ $previouslySent }}'
+                                : key === 'delay' ? delayText
+                                    : (input ? input.value.trim() : '');
+                field.querySelector('span').textContent = value;
+                field.hidden = (!value && key !== 'total_sent') || (key === 'content' && !hasStructured);
+            });
         }
 
-        [embedTitle, embedColor, embedImage, embedFooter].forEach(function (input) {
+        var previewThumbnail = document.getElementById('discord-preview-thumbnail');
+        [embedTitle, embedSummary, embedColor, embedImage, embedThumbnail, embedFooter].forEach(function (input) {
             input.addEventListener('input', updateEmbedPreview);
             input.addEventListener('change', updateEmbedPreview);
         });
         content.addEventListener('input', updateEmbedPreview);
+        boxes.forEach(function (box) { box.addEventListener('change', updateEmbedPreview); });
+        ['interval_value', 'interval_unit', 'random_offset_seconds'].forEach(function (id) {
+            var input = document.getElementById(id);
+            if (input) {
+                input.addEventListener('input', updateEmbedPreview);
+                input.addEventListener('change', updateEmbedPreview);
+            }
+        });
+        document.querySelectorAll('[id^="discord-embed-"]').forEach(function (input) {
+            input.addEventListener('input', updateEmbedPreview);
+            input.addEventListener('change', updateEmbedPreview);
+        });
         embedPreset.addEventListener('change', function () {
             if (!embedPreset.value) return;
             embedColor.value = embedPreset.value;
@@ -500,12 +589,13 @@
             if (scheduledLabel) {
                 scheduledLabel.textContent = mode === 'recurring' ? 'First run' : 'Publish at';
             }
-            if (scheduledHelp) {
-                scheduledHelp.textContent = mode === 'recurring'
-                    ? 'The first run happens at this time; later runs follow the interval below.'
-                    : 'Stored in UTC and executed by the scheduler within the same minute.';
-            }
+        if (scheduledHelp) {
+            scheduledHelp.textContent = mode === 'recurring'
+                ? 'The first run happens at this time; later runs follow the interval below.'
+                : 'Stored in UTC and executed by the scheduler within the same minute.';
         }
+        updateEmbedPreview();
+    }
 
         modeRadios.forEach(function (r) { r.addEventListener('change', applyMode); });
         applyMode();

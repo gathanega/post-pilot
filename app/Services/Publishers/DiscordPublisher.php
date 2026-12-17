@@ -79,6 +79,14 @@ class DiscordPublisher implements Publisher
             return false;
         }
 
+        if (isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])) {
+            return false;
+        }
+
+        if (isset($parts['port']) && $parts['port'] !== 443) {
+            return false;
+        }
+
         $host = strtolower($parts['host'] ?? '');
 
         if (! in_array($host, self::ALLOWED_HOSTS, true)) {

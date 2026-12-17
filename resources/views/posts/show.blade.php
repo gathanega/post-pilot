@@ -50,12 +50,25 @@
                 </div>
                 @if ($post->connections->contains(fn ($connection) => $connection->platform === 'discord'))
                     @php($embed = \App\Services\DiscordEmbedConfig::normalize($post->discord_embed ?? []))
+                    @php($hasStructuredEmbed = true)
                     <div class="discord-embed-summary">
                         <span class="cat-label">Discord embed appearance</span>
                         <div class="discord-preview" style="--embed-accent: {{ $embed['color'] }};">
                             @if ($embed['title'])<div class="discord-preview-title">{{ $embed['title'] }}</div>@endif
-                            <div class="discord-preview-description">{{ $post->content }}</div>
+                            @if ($embed['description'])<div class="discord-preview-description">{{ $embed['description'] }}</div>@endif
+                            <div class="discord-preview-fields">
+                                @foreach ([
+                                    ['Configuration', $post->connections->where('platform', 'discord')->pluck('name')->join(', ') ?: 'Selected Discord destination', true],
+                                    ['Status', 'Attempt 1 of 3', true],
+                                    ['Total Sent', (string) $post->deliveries->where('status', \App\Models\Delivery::STATUS_DELIVERED)->count(), true],
+                                    ['Delay', \App\Services\DiscordEmbedConfig::delayForPost($post), false],
+                                    ['Message Preview', $post->content, false],
+                                ] as [$label, $value, $inline])
+                                    @if ($value)<div class="discord-preview-field {{ $inline ? 'is-inline' : '' }}"><strong>{{ $label }}</strong><span>{{ $value }}</span></div>@endif
+                                @endforeach
+                            </div>
                             @if ($embed['image_url'])<img class="discord-preview-image" src="{{ $embed['image_url'] }}" alt="Configured Discord embed image" loading="lazy">@endif
+                            @if ($embed['thumbnail_url'])<img class="discord-preview-thumbnail" src="{{ $embed['thumbnail_url'] }}" alt="Configured Discord embed thumbnail" loading="lazy">@endif
                             @if ($embed['footer'])<div class="discord-preview-footer">{{ $embed['footer'] }}</div>@endif
                         </div>
                         <p class="field-help">X targets continue to receive plain text; this appearance applies to Discord targets only.</p>

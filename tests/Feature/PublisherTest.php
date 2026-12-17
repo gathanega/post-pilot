@@ -107,6 +107,53 @@ class PublisherTest extends TestCase
         $this->assertSame(['text' => $normalized['footer']], $payload['embeds'][0]['footer']);
     }
 
+    public function test_discord_embed_supports_status_layout_fields_and_thumbnail(): void
+    {
+        $config = [
+            'title' => 'Message Delivery Status',
+            'description' => 'Discord channel not found or doesn\'t have access.',
+            'configuration' => 'Spam Mchem - 3',
+            'status' => 'Channel Not Found',
+            'total_sent' => '123',
+            'delay' => "Base: 7700s\n+ Random: 422s (100-1000s)\n= Total: 8122s",
+            'additional_info' => 'No permission to send messages to this channel',
+            'performance' => 'Time: ✅ 878ms\nData: 📊 497 B',
+            'color' => '#10B981',
+            'thumbnail_url' => 'https://example.com/logo.png',
+        ];
+
+        $payload = DiscordEmbedConfig::payload("Preview line one\nPreview line two", $config);
+        $embed = $payload['embeds'][0];
+
+        $this->assertSame('Discord channel not found or doesn\'t have access.', $embed['description']);
+        $this->assertSame([
+            ['name' => 'Configuration', 'value' => 'Spam Mchem - 3', 'inline' => true],
+            ['name' => 'Status', 'value' => 'Channel Not Found', 'inline' => true],
+            ['name' => 'Total Sent', 'value' => '123', 'inline' => true],
+            ['name' => 'Delay', 'value' => "Base: 7700s\n+ Random: 422s (100-1000s)\n= Total: 8122s", 'inline' => false],
+            ['name' => 'Message Preview', 'value' => "Preview line one\nPreview line two", 'inline' => false],
+            ['name' => 'Additional Info', 'value' => 'No permission to send messages to this channel', 'inline' => false],
+            ['name' => 'Performance', 'value' => 'Time: ✅ 878ms\nData: 📊 497 B', 'inline' => false],
+        ], $embed['fields']);
+        $this->assertSame(['url' => 'https://example.com/logo.png'], $embed['thumbnail']);
+    }
+
+    public function test_discord_embed_splits_long_message_preview_into_valid_field_chunks(): void
+    {
+        $content = str_repeat('x', 2200);
+        $payload = DiscordEmbedConfig::payload($content, ['status' => 'Ready']);
+        $previewFields = array_values(array_filter(
+            $payload['embeds'][0]['fields'],
+            fn ($field) => str_starts_with($field['name'], 'Message Preview'),
+        ));
+
+        $this->assertCount(3, $previewFields);
+        $this->assertSame(1024, mb_strlen($previewFields[0]['value']));
+        $this->assertSame(1024, mb_strlen($previewFields[1]['value']));
+        $this->assertSame(152, mb_strlen($previewFields[2]['value']));
+        $this->assertSame($content, implode('', array_column($previewFields, 'value')));
+    }
+
     public function test_discord_publisher_reports_api_errors(): void
     {
         Http::fake([

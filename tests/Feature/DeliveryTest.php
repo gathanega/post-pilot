@@ -242,10 +242,46 @@ class DeliveryTest extends TestCase
         Http::assertSent(function ($request) use ($connection) {
             return $request->url() === $connection->credentials['webhook_url']
                 && $request->method() === 'POST'
-                && $request['embeds'][0]['description'] === 'Hello Discord from PostPilot'
+                && collect($request['embeds'][0]['fields'])->contains(fn ($field) => $field['name'] === 'Message Preview' && $field['value'] === 'Hello Discord from PostPilot')
                 && $request['embeds'][0]['color'] === hexdec('5865F2')
                 && $request['allowed_mentions'] === ['parse' => []];
         });
+    }
+
+    public function test_discord_embed_uses_live_delivery_count_status_and_post_delay(): void
+    {
+        Http::fake([
+            'https://discord.com/api/webhooks/*' => Http::response('', 204),
+        ]);
+
+        $user = User::factory()->create();
+        $connection = $this->makeConnection($user, 'discord', true, 'Announcements');
+        $post = $this->makePost($user, [
+            'content' => 'Recurring announcement',
+            'schedule_type' => Post::TYPE_RECURRING,
+            'interval_seconds' => 3600,
+            'random_offset_seconds' => 120,
+        ], [$connection->id]);
+
+        $delivered = $this->makeDelivery($post, $connection, ['status' => Delivery::STATUS_DELIVERED]);
+        $this->makeDelivery($post, $connection, ['status' => Delivery::STATUS_FAILED]);
+        $current = $this->makeDelivery($post, $connection, ['discord_embed' => ['title' => 'Live card']]);
+
+        (new DeliverPost($current->id))->handle(app(PublisherManager::class));
+
+        Http::assertSent(function ($request) use ($connection) {
+            $fields = collect($request['embeds'][0]['fields'])->keyBy('name');
+
+            return $request['embeds'][0]['title'] === 'Live card'
+                && $fields['Configuration']['value'] === $connection->name
+                && $fields['Status']['value'] === 'Attempt 1 of 3'
+                && $fields['Total Sent']['value'] === '1'
+                && $fields['Delay']['value'] === "Base: 3600s\n+ Random: 0–120s\n= Total: 3600–3720s"
+                && $fields['Message Preview']['value'] === 'Recurring announcement';
+        });
+
+        $this->assertSame(Delivery::STATUS_DELIVERED, $current->fresh()->status);
+        $this->assertSame(Delivery::STATUS_DELIVERED, $delivered->fresh()->status);
     }
 
     public function test_run_now_snapshots_embed_config_and_delivers_it_to_discord(): void
@@ -274,10 +310,14 @@ class DeliveryTest extends TestCase
         $this->assertSame($embed, $delivery->discord_embed);
         $this->assertSame(Delivery::STATUS_DELIVERED, $delivery->status);
         $this->assertSame(204, $delivery->response_code);
-        Http::assertSent(fn ($request) => $request['embeds'][0]['title'] === 'Weekly market update'
-            && $request['embeds'][0]['description'] === "Line one\nLine two"
-            && $request['embeds'][0]['image'] === ['url' => 'https://example.com/market.jpg']
-            && $request['embeds'][0]['footer'] === ['text' => 'Posted with PostPilot']);
+        Http::assertSent(function ($request) {
+            $fields = collect($request['embeds'][0]['fields'])->keyBy('name');
+
+            return $request['embeds'][0]['title'] === 'Weekly market update'
+                && $fields['Message Preview']['value'] === "Line one\nLine two"
+                && $request['embeds'][0]['image'] === ['url' => 'https://example.com/market.jpg']
+                && $request['embeds'][0]['footer'] === ['text' => 'Posted with PostPilot'];
+        });
     }
 
     public function test_job_delivers_an_x_post_and_records_the_response(): void

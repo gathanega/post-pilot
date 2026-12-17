@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Delivery;
+use App\Services\DiscordEmbedConfig;
 use App\Services\Publishers\PublisherManager;
 use App\Services\PublishResult;
 use Illuminate\Bus\Queueable;
@@ -68,7 +69,13 @@ class DeliverPost implements ShouldQueue
         try {
             $publisher = $publishers->for($delivery->platform);
             $result = $delivery->platform === 'discord'
-                ? $publisher->publish($connection, $delivery->content, $delivery->discord_embed ?? [])
+                ? $publisher->publish(
+                    $connection,
+                    $delivery->content,
+                    $delivery->post
+                        ? DiscordEmbedConfig::forDelivery($delivery->discord_embed ?? [], $delivery->post, $delivery)
+                        : ($delivery->discord_embed ?? []),
+                )
                 : $publisher->publish($connection, $delivery->content);
         } catch (Throwable $e) {
             $result = PublishResult::failure($e->getMessage());

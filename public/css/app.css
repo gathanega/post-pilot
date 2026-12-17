@@ -735,6 +735,7 @@ button { cursor: pointer; }
   background: color-mix(in srgb, var(--fg) 5%, var(--bg));
   color: var(--fg);
   overflow-wrap: anywhere;
+  position: relative;
 }
 
 .discord-preview-title {
@@ -760,6 +761,40 @@ button { cursor: pointer; }
   border-top: 1px solid var(--line);
   color: var(--mute);
   font-size: 0.78rem;
+}
+
+.discord-preview-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.discord-preview-field {
+  display: grid;
+  gap: 0.2rem;
+  white-space: pre-wrap;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.discord-preview-field strong { font-weight: 800; }
+.discord-preview-field span { overflow-wrap: anywhere; }
+.discord-preview-field:not(.is-inline) { grid-column: 1 / -1; }
+.discord-preview [hidden] { display: none; }
+
+.discord-preview-thumbnail {
+  position: absolute;
+  top: 0.8rem;
+  right: 0.8rem;
+  width: 80px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+@media (max-width: 560px) {
+  .discord-preview-fields { grid-template-columns: 1fr; }
+  .discord-preview-thumbnail { width: 56px; height: 56px; }
 }
 
 .discord-embed-summary {
