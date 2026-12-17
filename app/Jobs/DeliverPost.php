@@ -66,7 +66,10 @@ class DeliverPost implements ShouldQueue
         }
 
         try {
-            $result = $publishers->for($delivery->platform)->publish($connection, $delivery->content);
+            $publisher = $publishers->for($delivery->platform);
+            $result = $delivery->platform === 'discord'
+                ? $publisher->publish($connection, $delivery->content, $delivery->discord_embed ?? [])
+                : $publisher->publish($connection, $delivery->content);
         } catch (Throwable $e) {
             $result = PublishResult::failure($e->getMessage());
         }

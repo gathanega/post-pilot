@@ -78,6 +78,80 @@ class PostTest extends TestCase
         $this->assertSame([$connection->id], $post->connections->pluck('id')->all());
     }
 
+    public function test_user_can_save_and_edit_discord_embed_settings(): void
+    {
+        $user = User::factory()->create();
+        $connection = $this->makeConnection($user, 'discord');
+        $when = now()->addHours(2)->toIso8601String();
+        $embed = [
+            'title' => 'Weekly market update',
+            'color' => '#10B981',
+            'image_url' => 'https://example.com/market.jpg',
+            'footer' => 'Posted with PostPilot',
+        ];
+
+        $this->actingAs($user)->post('/posts', [
+            'content' => 'Discord embed body',
+            'discord_embed' => $embed,
+            'connection_ids' => [$connection->id],
+            'schedule_mode' => 'once',
+            'scheduled_at_utc' => $when,
+        ])->assertSessionHasNoErrors();
+
+        $post = Post::firstOrFail();
+        $this->assertSame($embed, $post->discord_embed);
+
+        $this->actingAs($user)->get("/posts/{$post->id}/edit")
+            ->assertOk()
+            ->assertSee('Discord embed appearance')
+            ->assertSee('Weekly market update')
+            ->assertSee('https://example.com/market.jpg')
+            ->assertSee('Posted with PostPilot')
+            ->assertSee('discord-embed-preview');
+
+        $updated = [
+            'title' => 'Updated title',
+            'color' => '#F43F5E',
+            'image_url' => '',
+            'footer' => 'New footer',
+        ];
+
+        $this->actingAs($user)->put("/posts/{$post->id}", [
+            'content' => 'Discord embed body updated',
+            'discord_embed' => $updated,
+            'connection_ids' => [$connection->id],
+            'schedule_mode' => 'once',
+            'scheduled_at_utc' => now()->addDay()->toIso8601String(),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame([
+            'title' => 'Updated title',
+            'color' => '#F43F5E',
+            'image_url' => null,
+            'footer' => 'New footer',
+        ], $post->fresh()->discord_embed);
+    }
+
+    public function test_discord_embed_image_requires_https_and_color_must_be_hex(): void
+    {
+        $user = User::factory()->create();
+        $connection = $this->makeConnection($user);
+        $payload = [
+            'content' => 'Discord embed body',
+            'connection_ids' => [$connection->id],
+            'schedule_mode' => 'immediate',
+            'discord_embed' => [
+                'color' => 'red',
+                'image_url' => 'http://example.com/image.jpg',
+            ],
+        ];
+
+        $this->actingAs($user)->post('/posts', $payload)
+            ->assertSessionHasErrors(['discord_embed.color', 'discord_embed.image_url']);
+
+        $this->assertDatabaseCount('posts', 0);
+    }
+
     public function test_user_can_schedule_an_immediate_post_without_a_time(): void
     {
         $user = User::factory()->create();

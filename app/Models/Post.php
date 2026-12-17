@@ -24,6 +24,7 @@ class Post extends Model
     protected $fillable = [
         'user_id',
         'content',
+        'discord_embed',
         'status',
         'schedule_type',
         'scheduled_at',
@@ -41,6 +42,7 @@ class Post extends Model
             'scheduled_at' => 'datetime',
             'next_run_at' => 'datetime',
             'last_run_at' => 'datetime',
+            'discord_embed' => 'array',
             'interval_seconds' => 'integer',
             'random_offset_seconds' => 'integer',
             'max_runs' => 'integer',

@@ -36,6 +36,7 @@
         $intervalUnit = old('interval_unit', $defaultUnit);
         $randomOffset = old('random_offset_seconds', $post->exists ? $post->random_offset_seconds : 0);
         $maxRuns = old('max_runs', $post->exists ? $post->max_runs : '');
+        $discordEmbed = \App\Services\DiscordEmbedConfig::normalize(old('discord_embed', $post->discord_embed ?? []));
 
         // When there is no old input (fresh page or initial edit), seed the
         // datetime-local field from a UTC instant and let JS localise it.
@@ -85,6 +86,69 @@
                         <div class="char-meta" id="content-help" style="margin-top: 0.55rem;">
                             <span id="char-detail"><span id="char-count">0</span> / <span id="char-limit">2000</span> characters</span>
                             <span>Limits: X 280 · Discord 2000 · <span id="char-targets">select targets to see the strictest limit</span></span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card">
+                    <div class="card-head">
+                        <h2>Discord embed appearance</h2>
+                        <span class="meta">Live preview</span>
+                    </div>
+                    <p class="field-help" style="margin-bottom: 1rem;">Discord connections receive this content as a rich embed. X connections still receive the plain post text. Keep the title, image, and footer empty for a clean card.</p>
+
+                    <div class="field">
+                        <label class="label" for="discord-embed-title">Embed title <span class="hint">optional</span></label>
+                        <input class="input {{ $errors->has('discord_embed.title') ? 'is-invalid' : '' }}"
+                               id="discord-embed-title" name="discord_embed[title]" type="text"
+                               maxlength="256" value="{{ old('discord_embed.title', $discordEmbed['title']) }}"
+                               placeholder="e.g. Weekly market update">
+                        @error('discord_embed.title')<p class="field-err">{{ $message }}</p>@enderror
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="discord-embed-color">Accent color</label>
+                        <div class="embed-color-row">
+                            <input class="input embed-color-input {{ $errors->has('discord_embed.color') ? 'is-invalid' : '' }}"
+                                   id="discord-embed-color" name="discord_embed[color]" type="color"
+                                   value="{{ old('discord_embed.color', $discordEmbed['color']) }}" aria-label="Discord embed accent color">
+                            <select class="select" id="discord-embed-preset" aria-label="Choose an accent color preset">
+                                <option value="">Custom color</option>
+                                @foreach (\App\Services\DiscordEmbedConfig::presets() as $label => $color)
+                                    <option value="{{ $color }}" @selected(strtoupper($discordEmbed['color']) === $color)>{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        @error('discord_embed.color')<p class="field-err">{{ $message }}</p>@enderror
+                        <p class="field-help">The color strip shown along the left edge of the Discord embed.</p>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="discord-embed-image">Image URL <span class="hint">optional, HTTPS</span></label>
+                        <input class="input {{ $errors->has('discord_embed.image_url') ? 'is-invalid' : '' }}"
+                               id="discord-embed-image" name="discord_embed[image_url]" type="url"
+                               maxlength="2048" value="{{ old('discord_embed.image_url', $discordEmbed['image_url']) }}"
+                               placeholder="https://example.com/image.jpg" autocomplete="url">
+                        @error('discord_embed.image_url')<p class="field-err">{{ $message }}</p>@enderror
+                        <p class="field-help">Use a public HTTPS image URL that Discord can fetch. The image is displayed by Discord; it is not uploaded by PostPilot.</p>
+                    </div>
+
+                    <div class="field" style="margin-bottom: 0;">
+                        <label class="label" for="discord-embed-footer">Footer <span class="hint">optional</span></label>
+                        <input class="input {{ $errors->has('discord_embed.footer') ? 'is-invalid' : '' }}"
+                               id="discord-embed-footer" name="discord_embed[footer]" type="text"
+                               maxlength="2048" value="{{ old('discord_embed.footer', $discordEmbed['footer']) }}"
+                               placeholder="e.g. Posted with PostPilot">
+                        @error('discord_embed.footer')<p class="field-err">{{ $message }}</p>@enderror
+                    </div>
+
+                    <div class="discord-preview-wrap">
+                        <span class="cat-label">Discord preview</span>
+                        <div class="discord-preview" id="discord-embed-preview" style="--embed-accent: {{ $discordEmbed['color'] }};">
+                            <div class="discord-preview-title" id="discord-preview-title" @if (!$discordEmbed['title']) hidden @endif>{{ $discordEmbed['title'] }}</div>
+                            <div class="discord-preview-description" id="discord-preview-description">{{ old('content', $post->content) ?: 'Your post content will appear here.' }}</div>
+                            <img class="discord-preview-image" id="discord-preview-image" alt="Embed image preview" @if (!$discordEmbed['image_url']) hidden @else src="{{ $discordEmbed['image_url'] }}" @endif>
+                            <div class="discord-preview-footer" id="discord-preview-footer" @if (!$discordEmbed['footer']) hidden @endif>{{ $discordEmbed['footer'] }}</div>
                         </div>
                     </div>
                 </section>
@@ -322,6 +386,55 @@
         boxes.forEach(function (b) { b.addEventListener('change', updateCounter); });
         content.addEventListener('input', updateCounter);
         updateCounter();
+
+        // The live card mirrors the title, description, color, image and
+        // footer sent by DiscordEmbedConfig to the Discord webhook.
+        var embedTitle = document.getElementById('discord-embed-title');
+        var embedColor = document.getElementById('discord-embed-color');
+        var embedImage = document.getElementById('discord-embed-image');
+        var embedFooter = document.getElementById('discord-embed-footer');
+        var embedPreset = document.getElementById('discord-embed-preset');
+        var preview = document.getElementById('discord-embed-preview');
+        var previewTitle = document.getElementById('discord-preview-title');
+        var previewDescription = document.getElementById('discord-preview-description');
+        var previewImage = document.getElementById('discord-preview-image');
+        var previewFooter = document.getElementById('discord-preview-footer');
+
+        function updateEmbedPreview() {
+            if (!preview) return;
+            var title = embedTitle.value.trim();
+            var footer = embedFooter.value.trim();
+            var image = embedImage.value.trim();
+            preview.style.setProperty('--embed-accent', /^#[0-9a-f]{6}$/i.test(embedColor.value) ? embedColor.value : '#5865F2');
+            previewTitle.textContent = title;
+            previewTitle.hidden = !title;
+            previewDescription.textContent = content.value.trim() || 'Your post content will appear here.';
+            previewFooter.textContent = footer;
+            previewFooter.hidden = !footer;
+            try {
+                var parsed = new URL(image);
+                var safe = parsed.protocol === 'https:';
+                previewImage.hidden = !safe;
+                if (safe && previewImage.src !== parsed.href) previewImage.src = parsed.href;
+                if (!safe) previewImage.removeAttribute('src');
+            } catch (e) {
+                previewImage.hidden = true;
+                previewImage.removeAttribute('src');
+            }
+        }
+
+        [embedTitle, embedColor, embedImage, embedFooter].forEach(function (input) {
+            input.addEventListener('input', updateEmbedPreview);
+            input.addEventListener('change', updateEmbedPreview);
+        });
+        content.addEventListener('input', updateEmbedPreview);
+        embedPreset.addEventListener('change', function () {
+            if (!embedPreset.value) return;
+            embedColor.value = embedPreset.value;
+            updateEmbedPreview();
+        });
+        embedColor.addEventListener('input', function () { embedPreset.value = ''; });
+        updateEmbedPreview();
 
         // ---- datetime-local (local timezone) → hidden UTC ISO field ----
         var localInput = document.getElementById('scheduled_at');

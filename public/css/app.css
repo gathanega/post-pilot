@@ -704,6 +704,74 @@ button { cursor: pointer; }
 
 .textarea { min-height: 170px; resize: vertical; line-height: 1.55; }
 
+.embed-color-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0.65rem;
+}
+
+.embed-color-input {
+  min-height: 48px;
+  padding: 0.3rem;
+  cursor: pointer;
+}
+
+.discord-preview-wrap {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 1.35rem;
+  padding-top: 1.1rem;
+  border-top: 2px dashed var(--line);
+}
+
+.discord-preview {
+  --embed-accent: #5865f2;
+  display: grid;
+  gap: 0.5rem;
+  max-width: 620px;
+  padding: 0.9rem 1rem;
+  border-left: 4px solid var(--embed-accent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.discord-preview-title {
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.discord-preview-description {
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.discord-preview-image {
+  width: min(100%, 420px);
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.discord-preview-footer {
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 0.78rem;
+}
+
+.discord-embed-summary {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 1rem;
+}
+
+.discord-embed-summary .discord-preview {
+  max-width: none;
+}
+
 .input::placeholder,
 .textarea::placeholder { color: var(--mute); }
 

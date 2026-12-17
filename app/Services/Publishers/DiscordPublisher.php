@@ -3,6 +3,7 @@
 namespace App\Services\Publishers;
 
 use App\Models\Connection;
+use App\Services\DiscordEmbedConfig;
 use App\Services\PublishResult;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -25,7 +26,7 @@ class DiscordPublisher implements Publisher
         return self::MAX_LENGTH;
     }
 
-    public function publish(Connection $connection, string $content): PublishResult
+    public function publish(Connection $connection, string $content, mixed $embedConfig = []): PublishResult
     {
         $url = (string) ($connection->credentials['webhook_url'] ?? '');
 
@@ -47,10 +48,7 @@ class DiscordPublisher implements Publisher
             $response = Http::asJson()
                 ->acceptJson()
                 ->timeout(15)
-                ->post($url, [
-                    'content' => $content,
-                    'allowed_mentions' => ['parse' => []],
-                ]);
+                ->post($url, DiscordEmbedConfig::payload($content, $embedConfig));
         } catch (ConnectionException $e) {
             return PublishResult::failure('Could not reach Discord: '.$e->getMessage());
         } catch (Throwable $e) {

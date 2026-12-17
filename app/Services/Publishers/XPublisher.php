@@ -20,7 +20,7 @@ class XPublisher implements Publisher
         return self::MAX_LENGTH;
     }
 
-    public function publish(Connection $connection, string $content): PublishResult
+    public function publish(Connection $connection, string $content, mixed $options = []): PublishResult
     {
         $token = trim((string) ($connection->credentials['access_token'] ?? ''));
 

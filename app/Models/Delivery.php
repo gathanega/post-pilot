@@ -19,6 +19,7 @@ class Delivery extends Model
         'platform',
         'connection_name',
         'content',
+        'discord_embed',
         'status',
         'attempts',
         'response_code',
@@ -35,6 +36,7 @@ class Delivery extends Model
             'scheduled_for' => 'datetime',
             'attempts' => 'integer',
             'response_code' => 'integer',
+            'discord_embed' => 'array',
         ];
     }
 

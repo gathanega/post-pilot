@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Connection;
 use App\Models\User;
+use App\Services\DiscordEmbedConfig;
 use App\Services\Publishers\DiscordPublisher;
 use App\Services\Publishers\XPublisher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -26,7 +27,7 @@ class PublisherTest extends TestCase
         ]);
     }
 
-    public function test_discord_publisher_posts_content_with_safe_mentions(): void
+    public function test_discord_publisher_posts_embed_content_with_safe_mentions(): void
     {
         Http::fake([
             'https://discord.com/api/webhooks/123/abc' => Http::response('', 204),
@@ -46,9 +47,64 @@ class PublisherTest extends TestCase
             return $request->url() === 'https://discord.com/api/webhooks/123/abc'
                 && $request->method() === 'POST'
                 && $request->hasHeader('Accept', 'application/json')
-                && $request['content'] === 'Hello @everyone'
+                && $request['embeds'][0]['description'] === 'Hello @everyone'
+                && $request['embeds'][0]['color'] === hexdec('5865F2')
                 && $request['allowed_mentions'] === ['parse' => []];
         });
+    }
+
+    public function test_discord_publisher_maps_every_configured_embed_field_into_the_webhook_payload(): void
+    {
+        Http::fake([
+            'https://discord.com/api/webhooks/123/abc' => Http::response('', 204),
+        ]);
+
+        $connection = $this->connection('discord', [
+            'webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+        ]);
+        $config = [
+            'title' => 'Weekly market update',
+            'color' => '#10b981',
+            'image_url' => 'https://example.com/market.jpg',
+            'footer' => 'Posted with PostPilot',
+        ];
+
+        $result = (new DiscordPublisher)->publish($connection, "Line one\nLine two", $config);
+
+        $this->assertTrue($result->ok);
+        $this->assertSame(204, $result->status);
+        Http::assertSent(function ($request) {
+            $embed = $request['embeds'][0];
+
+            return $embed['title'] === 'Weekly market update'
+                && $embed['description'] === "Line one\nLine two"
+                && $embed['color'] === hexdec('10B981')
+                && $embed['image'] === ['url' => 'https://example.com/market.jpg']
+                && $embed['footer'] === ['text' => 'Posted with PostPilot']
+                && $request['allowed_mentions'] === ['parse' => []]
+                && ! isset($request['content']);
+        });
+    }
+
+    public function test_discord_embed_config_uses_the_same_preview_and_payload_mapping(): void
+    {
+        $config = [
+            'title' => "  Weekly\nmarket  ",
+            'color' => '#10b981',
+            'image_url' => 'https://example.com/market.jpg',
+            'footer' => '  Posted with PostPilot  ',
+        ];
+
+        $normalized = DiscordEmbedConfig::normalize($config);
+        $payload = DiscordEmbedConfig::payload("Line one\nLine two", $normalized);
+
+        $this->assertSame('Weekly market', $normalized['title']);
+        $this->assertSame('Posted with PostPilot', $normalized['footer']);
+        $this->assertSame('Weekly market', $payload['embeds'][0]['title']);
+        $this->assertSame("Line one\nLine two", $payload['embeds'][0]['description']);
+        $this->assertSame(DiscordEmbedConfig::colorToInt($normalized['color']), $payload['embeds'][0]['color']);
+        $this->assertSame(['url' => $normalized['image_url']], $payload['embeds'][0]['image']);
+        $this->assertSame(['text' => $normalized['footer']], $payload['embeds'][0]['footer']);
     }
 
     public function test_discord_publisher_reports_api_errors(): void

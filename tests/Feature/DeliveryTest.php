@@ -7,6 +7,7 @@ use App\Models\Connection;
 use App\Models\Delivery;
 use App\Models\Post;
 use App\Models\User;
+use App\Services\PostRunner;
 use App\Services\Publishers\PublisherManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -241,9 +242,42 @@ class DeliveryTest extends TestCase
         Http::assertSent(function ($request) use ($connection) {
             return $request->url() === $connection->credentials['webhook_url']
                 && $request->method() === 'POST'
-                && $request['content'] === 'Hello Discord from PostPilot'
+                && $request['embeds'][0]['description'] === 'Hello Discord from PostPilot'
+                && $request['embeds'][0]['color'] === hexdec('5865F2')
                 && $request['allowed_mentions'] === ['parse' => []];
         });
+    }
+
+    public function test_run_now_snapshots_embed_config_and_delivers_it_to_discord(): void
+    {
+        config(['queue.default' => 'sync']);
+        Http::fake([
+            'https://discord.com/api/webhooks/*' => Http::response('', 204),
+        ]);
+
+        $user = User::factory()->create();
+        $connection = $this->makeConnection($user, 'discord', true, 'Announcements');
+        $embed = [
+            'title' => 'Weekly market update',
+            'color' => '#10B981',
+            'image_url' => 'https://example.com/market.jpg',
+            'footer' => 'Posted with PostPilot',
+        ];
+        $post = $this->makePost($user, [
+            'content' => "Line one\nLine two",
+            'discord_embed' => $embed,
+        ], [$connection->id]);
+
+        app(PostRunner::class)->runNow($post);
+
+        $delivery = Delivery::firstOrFail();
+        $this->assertSame($embed, $delivery->discord_embed);
+        $this->assertSame(Delivery::STATUS_DELIVERED, $delivery->status);
+        $this->assertSame(204, $delivery->response_code);
+        Http::assertSent(fn ($request) => $request['embeds'][0]['title'] === 'Weekly market update'
+            && $request['embeds'][0]['description'] === "Line one\nLine two"
+            && $request['embeds'][0]['image'] === ['url' => 'https://example.com/market.jpg']
+            && $request['embeds'][0]['footer'] === ['text' => 'Posted with PostPilot']);
     }
 
     public function test_job_delivers_an_x_post_and_records_the_response(): void

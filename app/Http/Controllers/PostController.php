@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Connection;
 use App\Models\Post;
+use App\Services\DiscordEmbedConfig;
 use App\Services\PostRunner;
 use App\Services\Publishers\PublisherManager;
 use Illuminate\Http\RedirectResponse;
@@ -53,7 +53,10 @@ class PostController extends Controller
         $schedule = $this->scheduleAttributes($data, null);
 
         $post = $request->user()->posts()->create(array_merge(
-            ['content' => trim($data['content'])],
+            [
+                'content' => trim($data['content']),
+                'discord_embed' => DiscordEmbedConfig::forStorage($data['discord_embed'] ?? []),
+            ],
             $schedule,
         ));
 
@@ -91,6 +94,7 @@ class PostController extends Controller
 
         $attributes = array_merge([
             'content' => trim($data['content']),
+            'discord_embed' => DiscordEmbedConfig::forStorage($data['discord_embed'] ?? []),
         ], $schedule);
 
         // Rescheduling a completed post makes it active again.
@@ -171,6 +175,7 @@ class PostController extends Controller
     {
         $data = $request->validate([
             'content' => ['required', 'string', 'max:5000'],
+            ...DiscordEmbedConfig::rules(),
             'connection_ids' => ['required', 'array', 'min:1'],
             'connection_ids.*' => [
                 'integer',
@@ -187,7 +192,7 @@ class PostController extends Controller
             'interval_unit' => ['nullable', 'required_if:schedule_mode,recurring', Rule::in(['minutes', 'hours', 'days'])],
             'random_offset_seconds' => ['nullable', 'integer', 'min:0', 'max:86400'],
             'max_runs' => ['nullable', 'integer', 'min:1', 'max:1000000'],
-        ]);
+        ], DiscordEmbedConfig::messages(), DiscordEmbedConfig::attributes());
 
         // Enforce the content limit of every selected platform up front.
         $connections = $request->user()->connections()->whereIn('id', $data['connection_ids'])->get();

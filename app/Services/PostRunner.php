@@ -112,6 +112,7 @@ class PostRunner
                 'platform' => $connection->platform,
                 'connection_name' => $connection->name,
                 'content' => $post->content,
+                'discord_embed' => $connection->platform === 'discord' ? $post->discord_embed : null,
                 'status' => Delivery::STATUS_QUEUED,
                 'scheduled_for' => now(),
             ]);

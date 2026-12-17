@@ -18,6 +18,7 @@ No Node.js, no Vite, no front-end build step, and no AI-agent package — just L
   - Connections can be enabled/disabled or removed without breaking existing logs.
 - **Composer**
   - Plain-text content with a live character counter; platform limits are enforced before saving (X: 280, Discord: 2000, mixed targets use the strictest limit).
+  - Discord embed appearance can be configured per post (optional title, color, HTTPS image URL, footer) with an in-form live preview; Discord receives the same values as a rich embed while X remains plain text.
   - Pick one or more connections.
   - Schedule modes: **Now** (queue immediately once), **Once** (one future time), **Recurring** (every N minutes/hours/days, optional random offset in seconds, optional max runs).
   - Times are entered in the browser's local timezone and converted to UTC for storage.
@@ -54,7 +55,7 @@ posts:dispatch ──► PostRunner ──► creates queued Delivery rows
                           ▼                           ▼
                  DiscordPublisher               XPublisher
              POST webhook URL               POST api.x.com/2/tweets
-             { content, allowed_mentions }  Bearer token + { text }
+             { embeds, allowed_mentions }  Bearer token + { text }
                           │                           │
                           └──────────► delivery result stored
                                        (delivered / failed / retrying)
@@ -115,7 +116,7 @@ Open <http://localhost:8000>, create an account, add a connection, and schedule 
 | `php artisan queue:work database --tries=3` | Start the delivery worker. |
 | `php artisan queue:restart` | Gracefully restart workers after deploying code. |
 | `php artisan migrate:fresh` | Reset the local database. |
-| `php artisan test` | Run the test suite (57 tests, in-memory SQLite, HTTP faked). |
+| `php artisan test` | Run the test suite (66 tests, in-memory SQLite, HTTP faked). |
 
 ### Getting credentials
 
@@ -384,9 +385,9 @@ tests/                                     Feature and Unit tests
 ### Data model
 
 - `connections` — `user_id`, `name`, `platform` (`discord` | `x`), encrypted `credentials`, `is_active`.
-- `posts` — `user_id`, `content`, `status` (`active` | `paused` | `completed`), `schedule_type` (`once` | `recurring`), `scheduled_at`, `interval_seconds`, `random_offset_seconds`, `max_runs`, `runs_count`, `next_run_at`, `last_run_at`.
+- `posts` - `user_id`, `content`, optional `discord_embed` appearance (title, hex color, HTTPS image URL, footer), `status` (`active` | `paused` | `completed`), `schedule_type` (`once` | `recurring`), `scheduled_at`, `interval_seconds`, `random_offset_seconds`, `max_runs`, `runs_count`, `next_run_at`, `last_run_at`.
 - `connection_post` — pivot between posts and connections.
-- `deliveries` — `post_id`, nullable `connection_id`, platform/connection-name/content snapshots, `status` (`queued` | `delivered` | `failed`), `attempts`, `response_code`, `response_body`, `error_message`, `scheduled_for`, `delivered_at`.
+- `deliveries` - `post_id`, nullable `connection_id`, platform/connection-name/content/Discord-embed snapshots, `status` (`queued` | `delivered` | `failed`), `attempts`, `response_code`, `response_body`, `error_message`, `scheduled_for`, `delivered_at`.
 
 ---
 
