@@ -1,12 +1,20 @@
 <?php
 
+use Illuminate\Foundation\Application;
+use Illuminate\Http\Request;
+
 /**
  * Vercel serverless entrypoint for PostPilot (vercel-php runtime).
  *
  * The bundled application under /var/task is read-only, so Laravel's writable
  * storage directories are redirected to /tmp. Persistent state lives in the
  * external Postgres database (Neon); sessions are stored in encrypted cookies
- * and the cache/queue use the array/sync drivers on Vercel.
+ * and the queue uses the sync driver on Vercel.
+ *
+ * This file intentionally bootstraps Laravel itself instead of requiring
+ * public/index.php. public/index.php is excluded from the Vercel upload (see
+ * .vercelignore) so Vercel's static file layer cannot serve it as source code
+ * at "/" or "/index.php".
  */
 
 $storage = getenv('LARAVEL_STORAGE_PATH') ?: '/tmp/storage';
@@ -35,4 +43,18 @@ if (! getenv('VIEW_COMPILED_PATH')) {
     putenv('VIEW_COMPILED_PATH='.$views);
 }
 
-require __DIR__.'/../public/index.php';
+define('LARAVEL_START', microtime(true));
+
+// Determine if the application is in maintenance mode...
+if (file_exists($maintenance = $storage.'/framework/maintenance.php')) {
+    require $maintenance;
+}
+
+// Register the Composer autoloader...
+require __DIR__.'/../vendor/autoload.php';
+
+// Bootstrap Laravel and handle the request...
+/** @var Application $app */
+$app = require_once __DIR__.'/../bootstrap/app.php';
+
+$app->handleRequest(Request::capture());

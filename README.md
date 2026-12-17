@@ -274,16 +274,70 @@ Notes:
    sudo -u www-data php artisan queue:restart
    ```
 
-> Why not Vercel / serverless? PostPilot needs a persistent queue worker and a per-minute scheduler plus a writable SQLite file. Those require a long-running process or container — a small VPS, Docker host, or any Laravel-capable PaaS works.
+### Option C — Vercel (serverless, Hobby plan) + Neon Postgres + Vercel Schedules
+
+The repository is ready to deploy as a single PHP serverless function with a managed Postgres database and Vercel's built-in scheduler. Files involved: `api/index.php`, `api/php.ini`, `vercel.json`, `.vercelignore`.
+
+```bash
+# once, from the project folder
+vercel project create aokipostpilot   # skip if the project already exists
+vercel link --yes --project aokipostpilot
+vercel install neon                   # Marketplace Neon integration (Free plan) -> adds DATABASE_URL
+vercel env pull .env.vercel.tmp --environment=production   # optional: read DATABASE_URL from it
+```
+
+Set these environment variables on the Vercel project (Production, and optionally Preview/Development):
+
+| Variable | Value |
+| --- | --- |
+| `APP_NAME` | `PostPilot` |
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `APP_KEY` | `php artisan key:generate --show` output (keep it stable — rotating it breaks saved connections) |
+| `APP_URL` | `https://aokipostpilot.vercel.app` (or your production domain) |
+| `APP_LOCALE` | `en` |
+| `DB_CONNECTION` | `pgsql` |
+| `DB_URL` | Neon connection string (`DATABASE_URL`, the pooled one) |
+| `DB_SSLMODE` | `require` |
+| `QUEUE_CONNECTION` | `sync` |
+| `SESSION_DRIVER` | `cookie` |
+| `SESSION_SECURE_COOKIE` | `true` |
+| `SESSION_SAME_SITE` | `lax` |
+| `CACHE_STORE` | `database` |
+| `LOG_CHANNEL` | `stderr` |
+| `LOG_LEVEL` | `warning` |
+| `CRON_SECRET` | random string (16+ chars), e.g. `php -r "echo bin2hex(random_bytes(24));"` |
+
+```bash
+vercel env add NAME --environment production --environment preview --environment development --value "..." --force --no-sensitive --yes
+vercel deploy --prod
+```
+
+How it works on Vercel:
+
+- `api/index.php` is the single entrypoint (`vercel-php@0.8.0`, PHP 8.4). It redirects Laravel's writable storage (compiled views, logs, framework files) to `/tmp`, bootstraps Laravel, and handles the request itself.
+- `vercel.json` rewrites every non-static path (including `/`) to `/api/index.php`. Static files under `public/` (`css/app.css`, `favicon.ico`, `robots.txt`) are served from Vercel's CDN. `public/index.php` and `public/.htaccess` are excluded from the Vercel upload via `.vercelignore` so they can never be served as source code; the stylesheet is also available through Laravel as a fallback.
+- The `vercel` Composer script (run by the runtime during the build) runs `php artisan migrate --force`, so the Neon schema is created/updated on every deploy.
+- `vercel.json` declares a **Vercel Schedule** named `postpilot-tick` (`*/15 * * * *`) that sends `POST /cron/tick` with `Authorization: Bearer <CRON_SECRET>`. `CronController` verifies the token in constant time (CSRF is skipped for `cron/*`) and calls `PostRunner::dispatchDuePosts()`. You can trigger it manually with `curl -X POST -H "Authorization: Bearer $CRON_SECRET" https://aokipostpilot.vercel.app/cron/tick`.
+- With `QUEUE_CONNECTION=sync` deliveries run inline inside the tick (or **Run now**) request — no queue worker needed. A failed delivery is recorded as `failed` without aborting the remaining deliveries or returning a 500.
+- Sessions are encrypted cookies, the cache uses the existing `cache` table, and all state lives in Neon Postgres, so every function invocation is stateless.
+
+Hobby plan limits and caveats:
+
+- Vercel Schedules on Hobby run at most **once every 15 minutes** (with some jitter), so a due post is published within roughly 15–20 minutes of its `next_run_at`. Use Docker or a VPS (Options A/B) if you need per-minute precision.
+- Functions are capped at 60 seconds (`maxDuration` in `vercel.json`); a tick delivers whatever fits in that window and the next tick picks up the rest.
+- There is no retry/backoff on Vercel: `sync` queue jobs get one attempt. Check **Deliveries** for errors and use **Run now** to send again.
+
+> Local note: `vercel link` creates a `.env.local` file. Laravel loads `.env.local` instead of `.env` when `APP_ENV=local`, which makes `php artisan serve` fail with "No application encryption key has been specified". Delete `.env.local` before running locally, and pass a different filename to `vercel env pull` / `vercel build` (e.g. `.env.vercel.tmp`).
 
 ### Production checklist
 
 - `APP_ENV=production`, `APP_DEBUG=false`, and a unique `APP_KEY` — changing `APP_KEY` after saving connections makes their encrypted credentials unreadable, so store connections again if you rotate it.
 - Serve over HTTPS only; session cookies are marked secure automatically when `SESSION_SECURE_COOKIE=true` (or set it explicitly behind a TLS-terminating proxy).
-- Keep `database/database.sqlite`, `storage/`, and `bootstrap/cache/` writable by the web/worker user.
-- Run both the worker and the scheduler — without the worker, deliveries stay `queued`; without the scheduler, posts never become due.
-- Back up the SQLite database (e.g. `sqlite3 database/database.sqlite ".backup 'backup.sqlite'"` on a cron).
-- Failed X/Discord deliveries are retried automatically 3 times before being marked `failed`; check **Deliveries** for details.
+- Keep `database/database.sqlite`, `storage/`, and `bootstrap/cache/` writable by the web/worker user (Docker/VPS deployments).
+- Run both the worker and the scheduler on Docker/VPS — without the worker, deliveries stay `queued`; without the scheduler, posts never become due. On Vercel the schedule and `sync` queue replace both (see Option C).
+- Back up the SQLite database (e.g. `sqlite3 database/database.sqlite ".backup 'backup.sqlite'"` on a cron) or rely on Neon's backups/point-in-time restore on Vercel.
+- On Docker/VPS, failed X/Discord deliveries are retried automatically 3 times before being marked `failed`; check **Deliveries** for details. On Vercel they are marked `failed` after one attempt.
 
 ---
 
@@ -301,7 +355,8 @@ The test suite uses an in-memory SQLite database and `Http::fake()` — no real 
 - `posts:dispatch` due-post selection, locked claiming, schedule advancement, recurring offset window, max-runs completion, skipping paused/future posts;
 - `DeliverPost` success and failure paths, retries/failure marking, disabled/deleted connections and paused posts;
 - Discord and X publisher payloads, auth headers, and API error handling;
-- delivery log scoping and filtering.
+- delivery log scoping and filtering;
+- the Vercel cron endpoint (bearer-token auth, due-post dispatch), the stylesheet fallback route, and sync-queue failure isolation.
 
 ---
 
@@ -310,17 +365,19 @@ The test suite uses an in-memory SQLite database and `Http::fake()` — no real 
 ```
 app/
   Console/Commands/DispatchDuePosts.php    `posts:dispatch`
-  Http/Controllers/                        Auth, Dashboard, Post, Connection, Delivery
+  Http/Controllers/                        Auth, Dashboard, Post, Connection, Delivery, Cron
   Jobs/DeliverPost.php                     queued delivery job (tries=3, backoff [30,180])
   Models/                                  User, Connection, Post, Delivery
   Services/PostRunner.php                  claim due posts, create deliveries, advance schedule
   Services/Publishers/                     DiscordPublisher, XPublisher, PublisherManager
+api/index.php, api/php.ini                 Vercel serverless entrypoint and PHP overrides
 database/migrations/                       users, cache, jobs, connections, posts, pivot, deliveries
 resources/views/                           layouts, auth, dashboard, posts, connections, deliveries
 public/css/app.css                         self-contained design system (no build step)
-routes/web.php, routes/console.php         routes and scheduled `posts:dispatch`
+routes/web.php, routes/console.php         routes, `POST /cron/tick`, scheduled `posts:dispatch`
 deploy/                                    entrypoint, nginx.conf, supervisor.conf
 Dockerfile, docker-compose.yml             container deployment (web + worker + scheduler)
+vercel.json, .vercelignore                 Vercel rewrites, 15-minute Schedule, upload ignores
 tests/                                     Feature and Unit tests
 ```
 

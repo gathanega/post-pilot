@@ -15,8 +15,8 @@ Route::get('/', function () {
         : redirect()->route('login');
 });
 
-// On Vercel all requests are rewritten to the PHP function, so the stylesheet
-// is served through Laravel as well (php artisan serve serves the static file).
+// On Vercel static files in public/ are served directly from the edge; this
+// route is a fallback for setups that route every request through Laravel.
 Route::get('/css/app.css', function () {
     $stylesheet = public_path('css/app.css');
 

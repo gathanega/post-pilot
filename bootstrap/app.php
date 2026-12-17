@@ -12,6 +12,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Vercel (and most PaaS/reverse proxies) terminate TLS at the edge and
+        // forward X-Forwarded-* headers; trust them so generated URLs use HTTPS.
+        $middleware->trustProxies(at: '*');
+
         $middleware->redirectUsersTo('/dashboard');
         $middleware->redirectGuestsTo('/login');
 

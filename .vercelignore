@@ -10,8 +10,14 @@ database/*.sqlite*
 docker-compose.yml
 Dockerfile
 .dockerignore
+# Static files in public/ are served by Vercel's CDN (css, favicon, robots).
+# Exclude the PHP front controller and Apache config so they are never exposed
+# as static files; api/index.php bootstraps Laravel instead.
+public/index.php
+public/.htaccess
 .phpunit.result.cache
 .phpunit.cache
+bootstrap/cache/*.php
 storage/logs
 storage/framework/cache
 storage/framework/sessions
