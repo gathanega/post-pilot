@@ -1,0 +1,171 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Connection;
+use App\Models\User;
+use App\Services\Publishers\DiscordPublisher;
+use App\Services\Publishers\XPublisher;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class PublisherTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function connection(string $platform, array $credentials, bool $active = true): Connection
+    {
+        $user = User::factory()->create();
+
+        return $user->connections()->create([
+            'name' => 'Publisher target',
+            'platform' => $platform,
+            'credentials' => $credentials,
+            'is_active' => $active,
+        ]);
+    }
+
+    public function test_discord_publisher_posts_content_with_safe_mentions(): void
+    {
+        Http::fake([
+            'https://discord.com/api/webhooks/123/abc' => Http::response('', 204),
+        ]);
+
+        $connection = $this->connection('discord', [
+            'webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+        ]);
+
+        $result = (new DiscordPublisher)->publish($connection, '  Hello @everyone  ');
+
+        $this->assertTrue($result->ok);
+        $this->assertSame(204, $result->status);
+        $this->assertNull($result->error);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://discord.com/api/webhooks/123/abc'
+                && $request->method() === 'POST'
+                && $request->hasHeader('Accept', 'application/json')
+                && $request['content'] === 'Hello @everyone'
+                && $request['allowed_mentions'] === ['parse' => []];
+        });
+    }
+
+    public function test_discord_publisher_reports_api_errors(): void
+    {
+        Http::fake([
+            'https://discord.com/api/webhooks/123/abc' => Http::response([
+                'message' => 'Unknown Webhook',
+                'code' => 10015,
+            ], 404),
+        ]);
+
+        $connection = $this->connection('discord', [
+            'webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+        ]);
+
+        $result = (new DiscordPublisher)->publish($connection, 'Hello');
+
+        $this->assertFalse($result->ok);
+        $this->assertSame(404, $result->status);
+        $this->assertStringContainsString('Unknown Webhook', (string) $result->error);
+        $this->assertStringContainsString('10015', $result->body);
+    }
+
+    public function test_discord_publisher_rejects_invalid_stored_url_without_sending_http(): void
+    {
+        Http::fake();
+
+        $connection = $this->connection('discord', [
+            'webhook_url' => 'https://evil.example/api/webhooks/123/abc',
+        ]);
+
+        $result = (new DiscordPublisher)->publish($connection, 'Hello');
+
+        $this->assertFalse($result->ok);
+        $this->assertStringContainsString('invalid', strtolower((string) $result->error));
+        Http::assertNothingSent();
+    }
+
+    public function test_discord_publisher_rejects_content_over_2000_characters_without_http(): void
+    {
+        Http::fake();
+
+        $connection = $this->connection('discord', [
+            'webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+        ]);
+
+        $result = (new DiscordPublisher)->publish($connection, str_repeat('a', 2001));
+
+        $this->assertFalse($result->ok);
+        $this->assertStringContainsString('too long', strtolower((string) $result->error));
+        Http::assertNothingSent();
+    }
+
+    public function test_x_publisher_posts_text_with_bearer_token(): void
+    {
+        Http::fake([
+            'https://api.x.com/2/tweets' => Http::response([
+                'data' => ['id' => '555', 'text' => 'Hello X'],
+            ], 201),
+        ]);
+
+        $connection = $this->connection('x', ['access_token' => 'super-secret-token']);
+
+        $result = (new XPublisher)->publish($connection, '  Hello X  ');
+
+        $this->assertTrue($result->ok);
+        $this->assertSame(201, $result->status);
+        $this->assertStringContainsString('"id":"555"', $result->body);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://api.x.com/2/tweets'
+                && $request->method() === 'POST'
+                && $request->hasHeader('Authorization', 'Bearer super-secret-token')
+                && $request->hasHeader('Accept', 'application/json')
+                && $request['text'] === 'Hello X';
+        });
+    }
+
+    public function test_x_publisher_reports_api_errors(): void
+    {
+        Http::fake([
+            'https://api.x.com/2/tweets' => Http::response([
+                'title' => 'Forbidden',
+                'detail' => 'You are not permitted to perform this action.',
+                'type' => 'about:blank',
+            ], 403),
+        ]);
+
+        $connection = $this->connection('x', ['access_token' => 'super-secret-token']);
+
+        $result = (new XPublisher)->publish($connection, 'Hello X');
+
+        $this->assertFalse($result->ok);
+        $this->assertSame(403, $result->status);
+        $this->assertStringContainsString('HTTP 403', (string) $result->error);
+        $this->assertStringContainsString('not permitted', (string) $result->error);
+        $this->assertStringContainsString('Forbidden', $result->body);
+    }
+
+    public function test_x_publisher_rejects_missing_token_and_long_content_without_http(): void
+    {
+        Http::fake();
+
+        $missing = $this->connection('x', ['access_token' => '']);
+        $result = (new XPublisher)->publish($missing, 'Hello');
+        $this->assertFalse($result->ok);
+        $this->assertStringContainsString('missing', strtolower((string) $result->error));
+
+        $connection = $this->connection('x', ['access_token' => 'super-secret-token']);
+        $result = (new XPublisher)->publish($connection, str_repeat('a', 281));
+        $this->assertFalse($result->ok);
+        $this->assertStringContainsString('too long', strtolower((string) $result->error));
+
+        $result = (new XPublisher)->publish($connection, '   ');
+        $this->assertFalse($result->ok);
+        $this->assertStringContainsString('empty', strtolower((string) $result->error));
+
+        Http::assertNothingSent();
+    }
+}

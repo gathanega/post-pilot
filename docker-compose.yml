@@ -1,0 +1,56 @@
+x-app-env: &app-env
+  APP_NAME: PostPilot
+  APP_ENV: production
+  APP_KEY: ${APP_KEY:?Run "php artisan key:generate --show" and put APP_KEY in .env}
+  APP_DEBUG: "false"
+  APP_URL: ${APP_URL:-http://localhost:8000}
+  APP_LOCALE: en
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: info
+  DB_CONNECTION: sqlite
+  DB_DATABASE: /var/lib/postpilot/database.sqlite
+  SESSION_DRIVER: database
+  SESSION_LIFETIME: "120"
+  CACHE_STORE: database
+  QUEUE_CONNECTION: database
+  BROADCAST_CONNECTION: log
+  MAIL_MAILER: log
+
+services:
+  web:
+    build: .
+    image: postpilot:latest
+    command: ["web"]
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment: *app-env
+    volumes:
+      - postpilot-db:/var/lib/postpilot
+      - postpilot-storage:/var/www/html/storage
+
+  worker:
+    image: postpilot:latest
+    command: ["worker"]
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment: *app-env
+    volumes:
+      - postpilot-db:/var/lib/postpilot
+      - postpilot-storage:/var/www/html/storage
+
+  scheduler:
+    image: postpilot:latest
+    command: ["scheduler"]
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment: *app-env
+    volumes:
+      - postpilot-db:/var/lib/postpilot
+      - postpilot-storage:/var/www/html/storage
+
+volumes:
+  postpilot-db:
+  postpilot-storage:

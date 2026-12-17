@@ -1,0 +1,23 @@
+{
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "functions": {
+        "api/index.php": {
+            "runtime": "vercel-php@0.8.0",
+            "memory": 1024,
+            "maxDuration": 60
+        }
+    },
+    "rewrites": [
+        {
+            "source": "/(.*)",
+            "destination": "/api/index.php"
+        }
+    ],
+    "schedules": {
+        "postpilot-tick": {
+            "schedule": "*/15 * * * *",
+            "path": "/cron/tick",
+            "requestMethod": "POST"
+        }
+    }
+}
